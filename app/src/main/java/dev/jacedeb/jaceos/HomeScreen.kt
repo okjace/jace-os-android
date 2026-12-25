@@ -25,12 +25,15 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.Notifications
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.Shield
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.LinearProgressIndicator
+import androidx.compose.material3.pulltorefresh.PullToRefreshBox
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -45,16 +48,14 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
-import androidx.compose.ui.text.SpanStyle
-import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
-import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LifecycleEventEffect
 
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun HomeScreen(
     vm: JaceViewModel,
@@ -62,12 +63,17 @@ fun HomeScreen(
     openWeb: (String) -> Unit,
     openApp: (String) -> Unit,
     allowInstalls: () -> Unit,
+    uninstall: (String) -> Unit,
+    notificationsOn: () -> Boolean,
+    turnOnNotifications: () -> Unit,
     toast: (String) -> Unit,
 ) {
     var canInstall by remember { mutableStateOf(vm.installer.allowed()) }
+    var notify by remember { mutableStateOf(notificationsOn()) }
     LifecycleEventEffect(Lifecycle.Event.ON_RESUME) {
         canInstall = vm.installer.allowed()
-        vm.refreshInstalled()
+        notify = notificationsOn()
+        vm.refreshIfStale()
     }
     LaunchedEffect(vm.message) {
         vm.message?.let { toast(it); vm.message = null }
@@ -75,8 +81,10 @@ fun HomeScreen(
 
     val android = vm.apps.filter { it.release != null }
     val soon = vm.apps.filter { it.release == null }
+    val updates = android.count { it.updateAvailable }
     val insets = WindowInsets.safeDrawing.asPaddingValues()
 
+    PullToRefreshBox(isRefreshing = vm.loading, onRefresh = vm::refresh, modifier = Modifier.fillMaxSize()) {
     Box(
         Modifier
             .fillMaxSize()
@@ -95,10 +103,7 @@ fun HomeScreen(
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Column(Modifier.weight(1f)) {
                         Text(
-                            buildAnnotatedString {
-                                append("Jace ")
-                                withStyle(SpanStyle(color = Jace.accent)) { append("OS") }
-                            },
+                            "Jace",
                             fontSize = 32.sp, fontWeight = FontWeight.ExtraBold, color = Jace.text, letterSpacing = (-0.6).sp,
                         )
                         Text("Your Jace account and Jace's apps on this phone.", color = Jace.soft, fontSize = 14.5.sp)
@@ -114,6 +119,10 @@ fun HomeScreen(
                     Spacer(Modifier.height(12.dp))
                     AllowInstallsCard(allowInstalls)
                 }
+                if (!notify) {
+                    Spacer(Modifier.height(12.dp))
+                    NotificationsCard(turnOnNotifications)
+                }
             }
 
             if (vm.loadError != null && vm.apps.isEmpty()) {
@@ -124,7 +133,17 @@ fun HomeScreen(
             }
 
             if (android.isNotEmpty()) {
-                item { Label("ON ANDROID") }
+                item {
+                    Row(verticalAlignment = Alignment.Bottom) {
+                        Box(Modifier.weight(1f)) { Label(if (updates > 0) "ON ANDROID · $updates UPDATE${if (updates > 1) "S" else ""}" else "ON ANDROID") }
+                        if (updates > 0) {
+                            Box(Modifier.padding(bottom = 6.dp)) {
+                                if (vm.updatingAll) Text("Updating…", color = Jace.dim, fontSize = 13.sp, modifier = Modifier.padding(8.dp))
+                                else PillButton("Update all", primary = true, onClick = { if (canInstall) vm.updateAll() else allowInstalls() })
+                            }
+                        }
+                    }
+                }
                 item {
                     Card {
                         android.forEachIndexed { i, app ->
@@ -132,6 +151,7 @@ fun HomeScreen(
                             AppRow(app, vm.tasks[app.name], canInstall,
                                 onInstall = { if (canInstall) vm.install(app) else allowInstalls() },
                                 onOpen = { app.packageName?.let(openApp) },
+                                onUninstall = { app.packageName?.let(uninstall) },
                                 onDismiss = { vm.dismiss(app) })
                         }
                     }
@@ -158,12 +178,13 @@ fun HomeScreen(
 
             item {
                 Text(
-                    "Jace OS for Android ${BuildConfig.VERSION_NAME}. Apps come from their GitHub releases and are " +
+                    "Jace for Android ${BuildConfig.VERSION_NAME}. Apps come from their GitHub releases and are " +
                         "installed by Android's own installer.",
                     color = Jace.dim, fontSize = 12.sp, modifier = Modifier.padding(top = 22.dp, start = 4.dp, end = 4.dp),
                 )
             }
         }
+    }
     }
 }
 
@@ -216,7 +237,7 @@ private fun AllowInstallsCard(onAllow: () -> Unit) {
             Icon(Icons.Rounded.Shield, null, tint = Jace.warn, modifier = Modifier.size(26.dp))
             Column(Modifier.weight(1f).padding(horizontal = 12.dp)) {
                 Text("Allow installs", color = Jace.text, fontWeight = FontWeight.Bold, fontSize = 15.sp)
-                Text("To install Jace's apps, turn on \"Allow from this source\" for Jace OS. Android still asks before each install.",
+                Text("To install Jace's apps, turn on \"Allow from this source\" for Jace. Android still asks before each install.",
                     color = Jace.dim, fontSize = 12.5.sp, lineHeight = 17.sp)
             }
             PillButton("Settings", primary = true, onClick = onAllow)
@@ -225,7 +246,23 @@ private fun AllowInstallsCard(onAllow: () -> Unit) {
 }
 
 @Composable
-private fun AppRow(app: JaceApp, task: Task?, canInstall: Boolean, onInstall: () -> Unit, onOpen: () -> Unit, onDismiss: () -> Unit) {
+private fun NotificationsCard(onTurnOn: () -> Unit) {
+    Card {
+        Row(Modifier.padding(16.dp), verticalAlignment = Alignment.CenterVertically) {
+            Icon(Icons.Rounded.Notifications, null, tint = Jace.accent, modifier = Modifier.size(26.dp))
+            Column(Modifier.weight(1f).padding(horizontal = 12.dp)) {
+                Text("Update notifications", color = Jace.text, fontWeight = FontWeight.Bold, fontSize = 15.sp)
+                Text("Get a notification when one of your Jace apps has a new version (checked about once a day, on Wi-Fi).",
+                    color = Jace.dim, fontSize = 12.5.sp, lineHeight = 17.sp)
+            }
+            PillButton("Turn on", primary = false, onClick = onTurnOn)
+        }
+    }
+}
+
+@Composable
+private fun AppRow(app: JaceApp, task: Task?, canInstall: Boolean, onInstall: () -> Unit, onOpen: () -> Unit,
+                   onUninstall: () -> Unit, onDismiss: () -> Unit) {
     val r = app.release!!
     Column(Modifier.padding(horizontal = 16.dp, vertical = 14.dp).animateContentSize()) {
         Row(verticalAlignment = Alignment.CenterVertically) {
@@ -254,6 +291,19 @@ private fun AppRow(app: JaceApp, task: Task?, canInstall: Boolean, onInstall: ()
                 Text(task.message, color = Jace.danger, fontSize = 13.sp, modifier = Modifier.weight(1f))
                 Text("OK", color = Jace.soft, fontWeight = FontWeight.Bold, fontSize = 13.sp,
                     modifier = Modifier.clip(RoundedCornerShape(8.dp)).clickable(onClick = onDismiss).padding(8.dp))
+            }
+            is Task.SignedDifferently -> Column(Modifier.padding(top = 10.dp)) {
+                Text(
+                    "The ${app.name} on this phone was installed from somewhere else and is signed with a different key, " +
+                        "so Android won't update it from here. To switch to this one, uninstall it first (that deletes its data " +
+                        "on this phone; your Jace account and chats stay online), then install it here.",
+                    color = Jace.warn, fontSize = 13.sp, lineHeight = 18.sp,
+                )
+                Row(Modifier.padding(top = 10.dp), verticalAlignment = Alignment.CenterVertically) {
+                    PillButton("Uninstall", primary = false, onClick = { onDismiss(); onUninstall() })
+                    Spacer(Modifier.width(8.dp))
+                    PillButton("Not now", primary = false, onClick = onDismiss)
+                }
             }
             null -> {}
         }

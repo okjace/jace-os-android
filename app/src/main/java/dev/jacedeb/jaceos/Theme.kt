@@ -5,7 +5,7 @@ import androidx.compose.material3.darkColorScheme
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.graphics.Color
 
-/** Jace OS's look: dark, rounded, Jace green (concepts/jace-mobile/jace-os-mobile.html). */
+/** The Jace OS look (this app is "Jace"): dark, rounded, Jace green (concepts/jace-mobile/jace-os-mobile.html). */
 object Jace {
     val accent = Color(0xFF3DDC84)
     val accentDark = Color(0xFF1F9D5A)

@@ -91,6 +91,57 @@ class Installer(private val context: Context) {
         return info?.packageName
     }
 
+    /**
+     * Would Android refuse [apk] as an update of the installed [pkg] because it's signed with a
+     * different key? (An update must be signed like the installed app, or Android won't keep its
+     * data and install over it.) false if the app isn't installed or the keys can't be read.
+     */
+    fun signedDifferently(apk: File, pkg: String): Boolean {
+        val installed = signers(installedInfo(pkg) ?: return false)
+        val incoming = signers(archiveInfo(apk) ?: return false)
+        if (installed.isEmpty() || incoming.isEmpty()) return false
+        return installed.intersect(incoming).isEmpty()
+    }
+
+    private fun installedInfo(pkg: String): android.content.pm.PackageInfo? = try {
+        val pm = context.packageManager
+        @Suppress("DEPRECATION")
+        when {
+            Build.VERSION.SDK_INT >= 33 -> pm.getPackageInfo(pkg, PackageManager.PackageInfoFlags.of(PackageManager.GET_SIGNING_CERTIFICATES.toLong()))
+            Build.VERSION.SDK_INT >= 28 -> pm.getPackageInfo(pkg, PackageManager.GET_SIGNING_CERTIFICATES)
+            else -> pm.getPackageInfo(pkg, PackageManager.GET_SIGNATURES)
+        }
+    } catch (e: PackageManager.NameNotFoundException) {
+        null
+    }
+
+    @Suppress("DEPRECATION")
+    private fun archiveInfo(apk: File): android.content.pm.PackageInfo? {
+        val pm = context.packageManager
+        val info = when {
+            Build.VERSION.SDK_INT >= 33 -> pm.getPackageArchiveInfo(apk.path, PackageManager.PackageInfoFlags.of(PackageManager.GET_SIGNING_CERTIFICATES.toLong()))
+            Build.VERSION.SDK_INT >= 28 -> pm.getPackageArchiveInfo(apk.path, PackageManager.GET_SIGNING_CERTIFICATES)
+            else -> null
+        }
+        // Some Android versions leave signingInfo empty for a file: the older flag still reads it.
+        if (info?.signingInfo != null) return info
+        return pm.getPackageArchiveInfo(apk.path, PackageManager.GET_SIGNATURES)
+    }
+
+    /** SHA-256 of every certificate the package is (or, after key rotation, was) signed with. */
+    @Suppress("DEPRECATION")
+    private fun signers(info: android.content.pm.PackageInfo): Set<String> {
+        val certs = if (Build.VERSION.SDK_INT >= 28 && info.signingInfo != null) {
+            val si = info.signingInfo!!
+            (if (si.hasMultipleSigners()) si.apkContentsSigners else si.signingCertificateHistory)?.toList().orEmpty()
+        } else {
+            info.signatures?.toList().orEmpty()
+        }
+        return certs.map { cert ->
+            MessageDigest.getInstance("SHA-256").digest(cert.toByteArray()).joinToString("") { "%02x".format(it) }
+        }.toSet()
+    }
+
     /** Hands [apk] to Android's installer. The answer arrives on [results]. Returns the session id. */
     suspend fun install(apk: File, packageName: String?): Int = withContext(Dispatchers.IO) {
         val pi = context.packageManager.packageInstaller

@@ -70,12 +70,18 @@ class AppCatalog(private val context: Context) {
     private val builtIn = listOf(
         Triple("Jace Social", "jace-social", "Friends, direct messages, group chats, servers and voice calls."),
         Triple("Jace Store", "jace-store", "Jace's app store."),
+        // Its desktop releases come from okjace/jace-browser too: the newest one with an .apk is used.
+        Triple("Jace Browser", "jace-browser", "A browser based off of Firefox."),
     )
 
     /** Package names of apps we know, so "installed" shows before the first download. */
-    private val knownPackages = mapOf("jace-social" to "dev.jacedeb.jacesocial")
+    private val knownPackages = mapOf(
+        "jace-social" to "dev.jacedeb.jacesocial",
+        "jace-browser" to "dev.jacedeb.jacebrowser",
+    )
 
     suspend fun load(): List<JaceApp> = withContext(Dispatchers.IO) {
+        testFeed()?.let { return@withContext loadFeed(it) }
         val listed = runCatching { getCached("${Config.JACE_URL}/api/apps", github = false) }.getOrNull()
             ?.let { JSONObject(it).optJSONArray("apps") }
         val repos = runCatching { getCached("https://api.github.com/users/${Config.GITHUB_OWNER}/repos?per_page=100", github = true) }
@@ -87,7 +93,7 @@ class AppCatalog(private val context: Context) {
         if (listed != null) {
             for (i in 0 until listed.length()) {
                 val a = listed.getJSONObject(i)
-                if (a.optString("name") == "Jace OS") continue          // that's this app
+                if (a.optString("name") == "Jace OS") continue          // a desktop OS, not something to install on a phone
                 entries += Entry(a.optString("name"), a.optString("description"), a.optString("url").ifEmpty { null },
                     a.optString("iconUrl").ifEmpty { null })
             }
@@ -103,6 +109,41 @@ class AppCatalog(private val context: Context) {
                     JaceApp(e.name, e.description, e.url, e.icon, repo, release, pkg, pkg?.let { installedVersion(it) })
                 }
             }.awaitAll()
+        }.sortedWith(compareBy({ it.release == null }, { it.name }))
+    }
+
+    /**
+     * Debug builds only: a test feed instead of Jace and GitHub, to try installs and updates without
+     * publishing anything. Its URL is in files/test-feed (see README.md, "Testing updates").
+     */
+    private fun testFeed(): String? {
+        if (!BuildConfig.DEBUG) return null
+        return File(context.filesDir, "test-feed").takeIf { it.exists() }?.readText()?.trim()?.ifEmpty { null }
+    }
+
+    /** {"apps": [{"name", "description", "repo", "packageName", "version", "url", "size", "sha256"}]} */
+    private fun loadFeed(url: String): List<JaceApp> {
+        val c = Http.open(url)
+        val text = try {
+            c.inputStream.use { it.readBytes().decodeToString() }
+        } catch (e: IOException) {
+            throw JaceError("Couldn't load the test feed at $url.")
+        } finally {
+            c.disconnect()
+        }
+        val arr = JSONObject(text).getJSONArray("apps")
+        return (0 until arr.length()).map { arr.getJSONObject(it) }.map { a ->
+            val repo = a.optString("repo").ifEmpty { null }
+            val pkg = a.optString("packageName").ifEmpty { null } ?: repo?.let { packages.getString(it, null) ?: knownPackages[it] }
+            val release = a.optString("url").ifEmpty { null }?.let { apk ->
+                ApkRelease(
+                    version = a.optString("version"), tag = "test-" + a.optString("version"),
+                    assetName = apk.substringAfterLast('/'), url = apk, size = a.optLong("size"),
+                    sha256 = a.optString("sha256").ifEmpty { null }, notes = "",
+                )
+            }
+            JaceApp(a.optString("name"), a.optString("description"), null, a.optString("iconUrl").ifEmpty { null },
+                repo, release, pkg, pkg?.let { installedVersion(it) })
         }.sortedWith(compareBy({ it.release == null }, { it.name }))
     }
 

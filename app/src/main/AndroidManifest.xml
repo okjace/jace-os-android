@@ -2,8 +2,12 @@
 <manifest xmlns:android="http://schemas.android.com/apk/res/android">
 
     <uses-permission android:name="android.permission.INTERNET" />
+    <!-- "Jace Social 2.3.0 is out": a notification when an installed Jace app has an update. -->
+    <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
     <!-- Installs and updates Jace's apps through Android's own installer (you confirm each one). -->
     <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES" />
+    <!-- "Uninstall" when an app on the phone is signed differently (Android asks you to confirm). -->
+    <uses-permission android:name="android.permission.REQUEST_DELETE_PACKAGES" />
     <!-- Updates of apps this app installed can go through without asking every time (Android 12+). -->
     <uses-permission android:name="android.permission.UPDATE_PACKAGES_WITHOUT_USER_ACTION" />
     <!-- To see which Jace apps are installed, and their versions. -->
@@ -17,7 +21,7 @@
         android:fullBackupContent="false"
         android:icon="@mipmap/ic_launcher"
         android:roundIcon="@mipmap/ic_launcher"
-        android:label="Jace OS"
+        android:label="Jace"
         android:supportsRtl="true"
         android:theme="@style/Theme.JaceOS">
 

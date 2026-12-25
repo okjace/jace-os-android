@@ -168,14 +168,14 @@ class Account(context: Context) {
 
     private fun page(result: Result<String>): String {
         val ok = result.isSuccess
-        val msg = if (ok) "You can go back to Jace OS." else (result.exceptionOrNull()?.message ?: "").html()
+        val msg = if (ok) "You can go back to Jace." else (result.exceptionOrNull()?.message ?: "").html()
         return "<!doctype html><meta charset=utf-8><meta name=viewport content='width=device-width'>" +
-            "<title>Jace OS</title><body style='font-family:sans-serif;background:#0f1114;color:#eceef1;" +
+            "<title>Jace</title><body style='font-family:sans-serif;background:#0f1114;color:#eceef1;" +
             "display:grid;place-items:center;height:100vh;margin:0'><div style='text-align:center;padding:24px'>" +
             "<h1 style='color:#3ddc84'>${if (ok) "Signed in" else "Not signed in"}</h1><p>$msg</p>" +
             "<p><a href='${Config.RETURN_URI}' style='display:inline-block;margin-top:12px;padding:14px 24px;" +
             "border-radius:999px;background:#3ddc84;color:#0b130e;font-weight:700;text-decoration:none'>" +
-            "Back to Jace OS</a></p></div>"
+            "Back to Jace</a></p></div>"
     }
 
     /** Re-reads your profile (name, picture). Signs you out if the sign-in was revoked or banned. */
